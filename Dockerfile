@@ -1,8 +1,8 @@
 # =============================================================================
 # Version pins — update defaults only here, see env, compose for current versions
 # =============================================================================
-ARG GCM_VERSION=3.0.2
-ARG BAO_VERSION=2.7.2
+ARG GCM_VERSION=3.1.0
+ARG BAO_VERSION=2.7.3
 
 ARG NODE_VERSIONS="22 24"
 ARG NODE_DEFAULT=24

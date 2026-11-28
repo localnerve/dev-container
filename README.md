@@ -6,15 +6,13 @@ This project delivers a Linux/ARM64 web development workstation optimized for Do
 
 ![Compose Visualization](docs/architecture.svg)
 
-## v1.12.0
+## v1.13.0
 
 ### Release Notes
 
-* Start tracking CaddyDuckdns image version
-* Single source of truth versioning in env file for [CDD, GCM, BAO]
 * Service Bumps
-  - NVM           0.40.8  -> 0.41.0
-  - CaddyDuckdns  2.11.7  -> 2.11.9
+  - GCM           3.0.2  -> 3.1.0
+  - OpenBao       2.7.2  -> 2.7.3
 
 ### Versions
 
@@ -24,8 +22,8 @@ This project delivers a Linux/ARM64 web development workstation optimized for Do
 | Nvm | 0.41.0 |
 | Golang | 1.26.5 |
 | Goenv | 3.2.2 |
-| GCM | 3.0.2 |
-| Bao | 2.7.2 |
+| GCM | 3.1.0 |
+| Bao | 2.7.3 |
 | Caddy | serfriz/caddy-duckdns:2.11.9 |
 
 > Update to your Node or Golang versions at the top of the [`docker-compose.yml`](docker-compose.yml), \(yaml anchor\)  
