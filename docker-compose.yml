@@ -2,8 +2,8 @@ x-dev-build: &dev-build
   context: .
   args:
     USERNAME: ${USERNAME:-vscode}
-    BAO_VERSION: ${BAO_VERSION:-2.7.2}
-    GCM_VERSION: ${GCM_VERSION:-3.0.2}
+    BAO_VERSION: ${BAO_VERSION:-2.7.3}
+    GCM_VERSION: ${GCM_VERSION:-3.1.0}
     NODE_VERSIONS: "22 24"     # space delim for multi
     NODE_DEFAULT: "24"
     NVM_VERSION: "0.41.0"
