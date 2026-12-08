@@ -4,12 +4,14 @@ x-dev-build: &dev-build
     USERNAME: ${USERNAME:-vscode}
     BAO_VERSION: ${BAO_VERSION:-2.7.3}
     GCM_VERSION: ${GCM_VERSION:-3.1.0}
-    NODE_VERSIONS: "22 24"     # space delim for multi
+    GCP_VERSION: ${GCP_VERSION:-1.0.123}
+    NVM_VERSION: ${NVM_VERSION:-0.41.0}
+    GOENV_VERSION: ${GOENV_VERSION:-3.2.3}
+    NODE_VERSIONS: "22 24"              # space delim for multi version support
     NODE_DEFAULT: "24"
-    NVM_VERSION: "0.41.0"
-    GO_VERSIONS: "1.26.5"      # space delim for multi
-    GO_DEFAULT: "1.26.5"
-    GOENV_VERSION: "3.2.2"
+    GO_VERSIONS: "1.27.4"               # space delim for multi version support
+    GO_DEFAULT: "1.27.4"
+    
     GCM_CACHE_TIMEOUT: "2592000"
     # GID inside the container for the bind-mounted Docker socket (DooD).
     # On Docker Desktop for Mac this is typically 0 (root) — see Dockerfile
@@ -19,6 +21,12 @@ x-dev-build: &dev-build
 x-bao-env: &bao-env
   BAO_ADDR: http://172.19.0.5:8200
   BAO_TOKEN: ${BAO_TOKEN:-root}
+
+x-copilot-env: &copilot-env
+  CONTEXT7_API_KEY: ${CONTEXT7_API_KEY:?set CONTEXT7_API_KEY in .env}
+  COPILOT_PROVIDER_BASE_URL: http://host.docker.internal:${LOCAL_AI_PORT}/v1
+  COPILOT_MODEL: ${LOCAL_AI_MODEL}
+  COPILOT_PROVIDER_API_KEY: byok
 
 services:
   dev-workstation:
@@ -50,8 +58,13 @@ services:
       # platform-specific (see playwright-cache volume note below).
       - playwright-cache:/home/vscode/.cache/ms-playwright
 
+      # Copilot mounts
+      - copilot-state:/home/vscode/.copilot                         # CLI state (login, sessions), survives rebuilds
+      - ~/.copilot/agents:/home/vscode/.copilot/agents:ro           # your agents, live from the host
+      - ./mcp-config.json:/home/vscode/.copilot/mcp-config.json:ro  # container-specific MCP config
+
     environment:
-      <<: *bao-env
+      <<: [*bao-env, *copilot-env]
       SSH_AUTH_SOCK: ${SSH_AUTH_SOCK}
       DOCKER_HOST: unix:///var/run/docker.sock
       GIT_CONFIG_PARAMETERS: "'safe.directory=*'" # GCM 3+ has difficulty with vscode container user
@@ -204,6 +217,7 @@ volumes:
     external: true
     name: caddy-local_caddy_config
   caddy-conf-d:
+  copilot-state:
 
 networks:
   default:

@@ -2,15 +2,16 @@
 # Version pins — update defaults only here, see env, compose for current versions
 # =============================================================================
 ARG GCM_VERSION=3.1.0
+ARG GCP_VERSION=1.0.123
 ARG BAO_VERSION=2.7.3
 
 ARG NODE_VERSIONS="22 24"
 ARG NODE_DEFAULT=24
 ARG NVM_VERSION=0.41.0
 
-ARG GO_VERSIONS="1.26.5"
-ARG GO_DEFAULT=1.26.5
-ARG GOENV_VERSION=3.2.2
+ARG GO_VERSIONS="1.27.4"
+ARG GO_DEFAULT=1.27.4
+ARG GOENV_VERSION=3.2.3
 
 # GCM cache timeout in seconds (default: 30 days)
 ARG GCM_CACHE_TIMEOUT=2592000
@@ -24,6 +25,7 @@ ARG CURL_OPTS="-fsSL --retry 5 --retry-delay 2 --retry-all-errors"
 FROM mcr.microsoft.com/devcontainers/base:ubuntu-24.04
 
 ARG GCM_VERSION
+ARG GCP_VERSION
 ARG BAO_VERSION
 ARG NODE_VERSIONS
 ARG NODE_DEFAULT
@@ -192,6 +194,58 @@ RUN curl ${CURL_OPTS} https://raw.githubusercontent.com/nvm-sh/nvm/v${NVM_VERSIO
     && find ${USER_HOME}/.nvm/versions -type d -name 'share' -exec rm -rf {} + 2>/dev/null || true
 
 # =============================================================================
+# GCP — GitHub Copilot CLI (standalone binary, no Node dependency)
+#
+# Mirrors the official gh.io/copilot-install script: download the pinned,
+# arch-matched release tarball, verify its checksum, extract the bare `copilot`
+# binary to /usr/local/bin. Deliberately NOT installed via npm — the base image
+# has no npm at this point (NodeSource node is purged after Playwright deps),
+# and nvm-managed Node versions are pruned/ad-hoc by design, so tying copilot
+# to any of them would be fragile.
+#
+# In-container usage relies on BYOK env vars (wired in docker-compose.yml):
+#    COPILOT_PROVIDER_BASE_URL  -> host LM Studio via host.docker.internal
+#    COPILOT_MODEL              -> model id as served by LM Studio
+#    COPILOT_PROVIDER_API_KEY   -> dummy value; local server needs no auth
+# GitHub-hosted features (GitHub MCP server, code search) need a separate
+# one-time `copilot` /login device-code flow; the token persists in ~/.copilot.
+#
+# Pre-create ~/.copilot owned by the container user: without this, the named
+# volume mounted there starts out owned by root and the CLI can't write to it.
+# =============================================================================
+USER root
+RUN GCP_ARCH=$(dpkg --print-architecture) \
+    && case "${GCP_ARCH}" in \
+         amd64) GCP_ARCH="x64" ;; \
+         arm64) GCP_ARCH="arm64" ;; \
+         *) echo "Unsupported arch: ${GCP_ARCH}" >&2; exit 1 ;; \
+       esac \
+    # Download under the release filename — sha256sum -c verifies by name, so a
+    # renamed tarball would silently fail the check.
+    && curl ${CURL_OPTS} \
+       "https://github.com/github/copilot-cli/releases/download/v${GCP_VERSION}/copilot-linux-${GCP_ARCH}.tar.gz" \
+       -o "/tmp/copilot-linux-${GCP_ARCH}.tar.gz" \
+    && curl ${CURL_OPTS} \
+       "https://github.com/github/copilot-cli/releases/download/v${GCP_VERSION}/SHA256SUMS.txt" \
+       -o /tmp/SHA256SUMS.txt \
+    && (cd /tmp && grep " copilot-linux-${GCP_ARCH}\.tar\.gz\$" SHA256SUMS.txt | sha256sum -c -) \
+    && tar -xzf "/tmp/copilot-linux-${GCP_ARCH}.tar.gz" -C /usr/local/bin copilot \
+    && chmod 0755 /usr/local/bin/copilot \
+    && rm "/tmp/copilot-linux-${GCP_ARCH}.tar.gz" /tmp/SHA256SUMS.txt \
+    # Stable node/npm/npx shims on PATH for non-interactive consumers (e.g.
+    # copilot's stdio MCP servers spawn `npx` directly, without sourcing the
+    # shell profile). Points at the nvm default version; interactive shells
+    # still get per-project switching via _load_versions in
+    # ~/.devcontainer/shell/common.sh. nvm's node/npm/npx are symlinks into
+    # ~/.nvm, so resolve them before linking.
+    && NODE_REAL="$(bash -c "source \${NVM_DIR}/nvm.sh && readlink -f \"\$(nvm which ${NODE_DEFAULT})\"")" \
+    && ln -sf "${NODE_REAL}" /usr/local/bin/node \
+    && NPM_BIN="$(dirname "${NODE_REAL}")/../lib/node_modules/npm/bin" \
+    && ln -sf "${NPM_BIN}/npm-cli.js" /usr/local/bin/npm \
+    && ln -sf "${NPM_BIN}/npx-cli.js" /usr/local/bin/npx \
+    && copilot --version
+
+# =============================================================================
 # goenv + Go — installed as the non-root user
 # =============================================================================
 ENV GOENV_ROOT=${USER_HOME}/.goenv
@@ -255,258 +309,31 @@ RUN mkdir -p ${USER_HOME}/.cache \
     && mkdir -p ${USER_HOME}/.cache/ms-playwright \
     && chown -R ${USERNAME}:${USERNAME} ${USER_HOME}/.cache/ms-playwright
 
+# Pre-create ~/.copilot with correct ownership for the same reason (the
+# copilot-state named volume mounts here — see compose). The CLI itself is
+# installed as root in the GCP layer above; this only prepares the state dir.
+RUN mkdir -p ${USER_HOME}/.copilot \
+    && chown -R ${USERNAME}:${USERNAME} ${USER_HOME}/.copilot
+
 # =============================================================================
 # Shell profiles
+#
+# Shared environment + helpers live in scripts/shell/ (single source of truth,
+# edited in the repo instead of inline heredocs). Per-shell stubs wire the
+# version-switch trigger and are appended to the user's rc files.
 # =============================================================================
 USER ${USERNAME}
 
+COPY --chown=${USERNAME}:${USERNAME} scripts/shell/ ${USER_HOME}/.devcontainer/shell/
+
 RUN <<'EOF' tee -a ${USER_HOME}/.bashrc
-# chrome
-export CHROME_BIN=/usr/bin/chromium
-export CHROMEDRIVER_BIN=/usr/bin/chromedriver
-
-# nvm
-export NVM_DIR="${HOME}/.nvm"
-[ -s "${NVM_DIR}/nvm.sh" ] && \. "${NVM_DIR}/nvm.sh"
-
-# goenv
-export GOENV_ROOT="${HOME}/.goenv"
-export GOPATH="${HOME}/go"
-export GOENV_DISABLE_GOPATH=1
-export PATH="${GOENV_ROOT}/bin:${PATH}"
-eval "$(goenv init -)"
-export PATH="${PATH}:${GOPATH}/bin"
-
-# auto-switch on directory change (bash: aliases cover interactive use)
-_load_versions() {
-    local node_version
-    node_version="$(nvm version)"
-    local nvmrc_path
-    nvmrc_path="$(nvm_find_nvmrc)"
-
-    if [[ -n "$nvmrc_path" ]]; then
-        local nvmrc_node_version
-        nvmrc_node_version="$(nvm version "$(cat "${nvmrc_path}")")"
-        if [[ "$nvmrc_node_version" == "N/A" ]]; then
-            nvm install
-        elif [[ "$nvmrc_node_version" != "$node_version" ]]; then
-            nvm use
-        fi
-    elif [[ "$node_version" != "$(nvm version default)" ]]; then
-        echo "Reverting to nvm default version"
-        nvm use default
-    fi
-
-    if [[ -f .go-version && -r .go-version ]]; then
-        goenv local "$(cat .go-version)"
-    fi
-
-    # Background fetch if in a git repo
-    if git rev-parse --git-dir > /dev/null 2>&1; then
-        git fetch --all --quiet 2>/dev/null &
-    fi
-}
-alias cd='_load_versions_cd() { command cd "$@" && _load_versions; }; _load_versions_cd'
-alias pushd='_load_versions_pushd() { command pushd "$@" && _load_versions; }; _load_versions_pushd'
-alias popd='_load_versions_popd() { command popd "$@" && _load_versions; }; _load_versions_popd'
-
-# Run once on shell startup to handle the initial working directory
-_load_versions
-
-# --- Xvfb + x11vnc on-demand helpers for headful browser debugging ---
-# DISPLAY=:99 is set globally via ENV in the image. Headless test runs are
-# unaffected; only headful runs (headless:false / page.pause()) need
-# xvfb-start first. Connect a VNC client to localhost:5900 to watch live.
-xvfb-start() {
-    export DISPLAY=:99
-    if ! pgrep -f "Xvfb :99" > /dev/null; then
-        Xvfb :99 -screen 0 1920x1080x24 &
-        sleep 1
-        echo "Xvfb started on :99"
-    else
-        echo "Xvfb already running on :99"
-    fi
-
-    if ! pgrep -f "x11vnc.*:99" > /dev/null; then
-        x11vnc -display :99 -forever -shared -nopw -quiet &
-        echo "x11vnc started, connect on port 5900"
-    else
-        echo "x11vnc already running"
-    fi
-}
-
-xvfb-stop() {
-    unset DISPLAY
-    pkill -f "x11vnc.*:99"
-    pkill -f "Xvfb :99"
-    echo "Xvfb and x11vnc stopped"
-}
-
-git-check() {
-  # Attempt to peek at the remote using the current credentials
-  if git ls-remote --exit-code origin HEAD > /dev/null 2>&1; then
-    echo "✅ GCM Cache is active. Ready to pull."
-  else
-    echo "❌ GCM Cache has expired or is out of sync!"
-    echo "Run: printf 'protocol=https\nhost=github.com\n' | git credential-manager erase"
-  fi
-}
-
-git-check-remote() {
-  local branch
-  branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
-  if [ -z "$branch" ]; then
-    echo "Not in a git repository"
-    return 1
-  fi
-
-  echo "Fetching remote state..."
-  git fetch --quiet
-
-  local local_sha remote_sha base_sha
-  local_sha=$(git rev-parse HEAD)
-  remote_sha=$(git rev-parse "@{u}" 2>/dev/null)
-
-  if [ -z "$remote_sha" ]; then
-    echo "No upstream tracking branch set for '${branch}'"
-    return 1
-  fi
-
-  base_sha=$(git merge-base HEAD "@{u}")
-
-  if [ "$local_sha" = "$remote_sha" ]; then
-    echo "Up to date with remote."
-  elif [ "$local_sha" = "$base_sha" ]; then
-    echo "Behind remote — $(git rev-list HEAD..@{u} --count) commit(s) to pull."
-  elif [ "$remote_sha" = "$base_sha" ]; then
-    echo "Ahead of remote — $(git rev-list @{u}..HEAD --count) commit(s) to push."
-  else
-    echo "Diverged from remote — $(git rev-list HEAD..@{u} --count) to pull, $(git rev-list @{u}..HEAD --count) to push."
-  fi
-}
+# devcontainer shell environment (shared with zsh via ~/.devcontainer/shell/)
+[ -r "${HOME}/.devcontainer/shell/bash.rc" ] && . "${HOME}/.devcontainer/shell/bash.rc"
 EOF
 
 RUN <<'EOF' tee -a ${USER_HOME}/.zshrc
-# chrome
-export CHROME_BIN=/usr/bin/chromium
-export CHROMEDRIVER_BIN=/usr/bin/chromedriver
-
-# nvm
-export NVM_DIR="${HOME}/.nvm"
-[ -s "${NVM_DIR}/nvm.sh" ] && \. "${NVM_DIR}/nvm.sh"
-
-# goenv
-export GOENV_ROOT="${HOME}/.goenv"
-export GOPATH="${HOME}/go"
-export GOENV_DISABLE_GOPATH=1
-export PATH="${GOENV_ROOT}/bin:${PATH}"
-eval "$(goenv init -)"
-export PATH="${PATH}:${GOPATH}/bin"
-
-# auto-switch on any directory change (chpwd fires for cd, pushd, popd, and programmatic changes)
-_load_versions() {
-    local node_version
-    node_version="$(nvm version)"
-    local nvmrc_path
-    nvmrc_path="$(nvm_find_nvmrc)"
-
-    if [[ -n "$nvmrc_path" ]]; then
-        local nvmrc_node_version
-        nvmrc_node_version="$(nvm version "$(cat "${nvmrc_path}")")"
-        if [[ "$nvmrc_node_version" == "N/A" ]]; then
-            nvm install
-        elif [[ "$nvmrc_node_version" != "$node_version" ]]; then
-            nvm use
-        fi
-    elif [[ "$node_version" != "$(nvm version default)" ]]; then
-        echo "Reverting to nvm default version"
-        nvm use default
-    fi
-
-    if [[ -f .go-version && -r .go-version ]]; then
-        goenv local "$(cat .go-version)"
-    fi
-
-    # Background fetch if in a git repo
-    if git rev-parse --git-dir > /dev/null 2>&1; then
-        git fetch --all --quiet 2>/dev/null &
-    fi
-}
-
-autoload -Uz add-zsh-hook
-add-zsh-hook chpwd _load_versions
-
-# Run once on shell startup to handle the initial working directory
-_load_versions
-
-# --- Xvfb + x11vnc on-demand helpers for headful browser debugging ---
-xvfb-start() {
-    export DISPLAY=:99
-    if ! pgrep -f "Xvfb :99" > /dev/null; then
-        Xvfb :99 -screen 0 1920x1080x24 &
-        sleep 1
-        echo "Xvfb started on :99"
-    else
-        echo "Xvfb already running on :99"
-    fi
-
-    if ! pgrep -f "x11vnc.*:99" > /dev/null; then
-        x11vnc -display :99 -forever -shared -nopw -quiet &
-        echo "x11vnc started, connect on port 5900"
-    else
-        echo "x11vnc already running"
-    fi
-}
-
-xvfb-stop() {
-    unset DISPLAY
-    pkill -f "x11vnc.*:99"
-    pkill -f "Xvfb :99"
-    echo "Xvfb and x11vnc stopped"
-}
-
-git-check() {
-  # Attempt to peek at the remote using the current credentials
-  if git ls-remote --exit-code origin HEAD > /dev/null 2>&1; then
-    echo "✅ GCM Cache is active. Ready to pull."
-  else
-    echo "❌ GCM Cache has expired or is out of sync!"
-    echo "Run: printf 'protocol=https\nhost=github.com\n' | git credential-manager erase"
-  fi
-}
-
-git-check-remote() {
-  local branch
-  branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
-  if [ -z "$branch" ]; then
-    echo "Not in a git repository"
-    return 1
-  fi
-
-  echo "Fetching remote state..."
-  git fetch --quiet
-
-  local local_sha remote_sha base_sha
-  local_sha=$(git rev-parse HEAD)
-  remote_sha=$(git rev-parse "@{u}" 2>/dev/null)
-
-  if [ -z "$remote_sha" ]; then
-    echo "No upstream tracking branch set for '${branch}'"
-    return 1
-  fi
-
-  base_sha=$(git merge-base HEAD "@{u}")
-
-  if [ "$local_sha" = "$remote_sha" ]; then
-    echo "Up to date with remote."
-  elif [ "$local_sha" = "$base_sha" ]; then
-    echo "Behind remote — $(git rev-list HEAD..@{u} --count) commit(s) to pull."
-  elif [ "$remote_sha" = "$base_sha" ]; then
-    echo "Ahead of remote — $(git rev-list @{u}..HEAD --count) commit(s) to push."
-  else
-    echo "Diverged from remote — $(git rev-list HEAD..@{u} --count) to pull, $(git rev-list @{u}..HEAD --count) to push."
-  fi
-}
+# devcontainer shell environment (shared with bash via ~/.devcontainer/shell/)
+[ -r "${HOME}/.devcontainer/shell/zsh.rc" ] && . "${HOME}/.devcontainer/shell/zsh.rc"
 EOF
 
 # =============================================================================

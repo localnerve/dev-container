@@ -1,0 +1,9 @@
+# bash wiring for the shared devcontainer shell environment (sourced from ~/.bashrc).
+# Triggers _load_versions on directory change via cd/pushd/popd aliases.
+
+# shellcheck source=common.sh
+[ -r "${HOME}/.devcontainer/shell/common.sh" ] && . "${HOME}/.devcontainer/shell/common.sh"
+
+alias cd='_load_versions_cd() { command cd "$@" && _load_versions; }; _load_versions_cd'
+alias pushd='_load_versions_pushd() { command pushd "$@" && _load_versions; }; _load_versions_pushd'
+alias popd='_load_versions_popd() { command popd "$@" && _load_versions; }; _load_versions_popd'

@@ -1,0 +1,9 @@
+# zsh wiring for the shared devcontainer shell environment (sourced from ~/.zshrc).
+# Triggers _load_versions on any directory change via the chpwd hook (covers cd,
+# pushd, popd, and programmatic changes).
+
+# shellcheck source=common.sh
+[ -r "${HOME}/.devcontainer/shell/common.sh" ] && . "${HOME}/.devcontainer/shell/common.sh"
+
+autoload -Uz add-zsh-hook
+add-zsh-hook chpwd _load_versions
