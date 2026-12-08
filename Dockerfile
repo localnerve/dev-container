@@ -268,6 +268,11 @@ RUN git clone --depth=1 https://github.com/go-nv/goenv.git ${GOENV_ROOT} \
     && find ${GOENV_ROOT}/versions -mindepth 3 -maxdepth 3 -name 'doc' -type d -exec rm -rf {} + 2>/dev/null || true \
     && rm -rf ${GOENV_ROOT}/.git
 
+# The goenv layer above runs as root (USER context inherited from the GCP
+# section), so everything under ~/.goenv — including shims/ — ends up
+# root-owned and `goenv rehash` fails for the container user. Hand it back.
+RUN chown -R ${USERNAME}:${USERNAME} ${GOENV_ROOT}
+
 # =============================================================================
 # GCM — system config as root
 # =============================================================================

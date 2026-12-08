@@ -1,0 +1,176 @@
+# =============================================================================
+# verify.yml — full-stack smoke test on PRs.
+#
+# Builds the dev-workstation image and exercises the main integrated parts:
+#   - caddy network (admin API + conf.d import)
+#   - openbao (server health + KV seeding via load-secrets)
+#   - nvm node switching, goenv versioning
+#   - GCM system configuration
+#   - copilot CLI install + MCP config validity
+#
+# Host-specific features are intentionally NOT tested here: DooD socket,
+# SSH agent, VNC, DuckDNS TLS, and the BYOK LM Studio round-trip (no model
+# server on the runner). Those need a local `docker compose up` instead.
+# =============================================================================
+name: Verify
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Stand-ins for host-only .env values so compose interpolation succeeds.
+  PROJECTS_PATH: /tmp/ci-projects
+  SSH_AUTH_SOCK: /tmp/ci-ssh-agent.sock
+  DOCKER_SOCK: /var/run/docker.sock
+  CADDY_CONF_PATH: ${{ github.workspace }}/conf
+  DUCKDNS_TOKEN: ci-dummy-token
+  BAO_TOKEN: root
+  CONTEXT7_API_KEY: ci-dummy-key
+  LOCAL_AI_PORT: "1234"
+  LOCAL_AI_MODEL: ci-dummy-model
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
+
+      - name: Prepare CI workspace paths
+        run: |
+          mkdir -p "${PROJECTS_PATH}"
+          touch "${SSH_AUTH_SOCK}"
+
+      - name: Build dev-workstation image
+        run: docker compose build dev-workstation
+
+      - name: Start caddy + openbao sidecars
+        # caddy_data/caddy_config are external volumes created by the local
+        # caddy-local project; create empty ones here so compose can start.
+        run: |
+          docker volume create caddy-local_caddy_data
+          docker volume create caddy-local_caddy_config
+          docker compose up -d --wait caddy openbao
+
+      - name: Test — Caddy network is working
+        run: |
+          # Admin API reachable and serving the loaded config (proves the
+          # Caddyfile parsed, including the conf.d import). Port 2019 is not
+          # published to the host, so query from inside the container.
+          docker exec dev-container-caddy-1 sh -c \
+            'wget -qO- http://localhost:2019/config/' | jq -e '.apps.http.servers' > /dev/null
+          echo "Caddy admin API OK"
+          # Container-to-container networking on the shared compose network.
+          docker exec dev-container-caddy-1 wget --spider -q http://openbao-server:8200/v1/sys/health
+          echo "Caddy -> openbao network OK"
+
+      - name: Test — OpenBao is working
+        run: |
+          docker exec openbao-server bao status > /dev/null
+          # load-secrets must have completed and seeded the KV engines.
+          docker compose run --rm --no-deps load-secrets
+
+      - name: Start dev-workstation (skip one-shot deps)
+        # init-caddy-conf/load-secrets are one-shot services; run them
+        # explicitly so their side effects land, then start the workstation
+        # with --no-deps to avoid re-running them under compose's gating.
+        run: |
+          docker compose run --rm --no-deps init-caddy-conf
+          docker compose up -d --no-deps dev-workstation
+          for i in $(seq 1 30); do
+            docker exec dev-env true 2>/dev/null && break
+            sleep 2
+          done
+          docker exec dev-env true
+
+      - name: Test — nvm node switching works
+        run: |
+          docker exec dev-env bash -lc '
+            set -e
+            source "${NVM_DIR}/nvm.sh"
+            # Both pinned versions installed and switchable.
+            for v in 22 24; do
+              nvm use "$v" > /dev/null
+              node --version | grep -q "^v$v\." || { echo "node $v failed"; exit 1; }
+            done
+            # Default alias resolves and is usable.
+            [ "$(nvm version default)" != "N/A" ]
+            nvm use default > /dev/null
+            # .nvmrc-driven switching (what _load_versions does on cd).
+            mkdir -p /tmp/nvm-test && echo "22" > /tmp/nvm-test/.nvmrc
+            cd /tmp/nvm-test && nvm use > /dev/null
+            node --version | grep -q "^v22\." || { echo ".nvmrc switch failed"; exit 1; }
+            echo "nvm switching OK"
+          '
+
+      - name: Test — goenv works
+        run: |
+          # -w /tmp: the default WORKDIR (/workspace) may carry a stale
+          # .go-version from a mounted projects dir; test from neutral ground.
+          docker exec -w /tmp dev-env bash -lc '
+            set -e
+            eval "$(goenv init -)"
+            goenv --version > /dev/null
+            # Pinned Go version installed and active.
+            go version | grep -q "go1\." || { echo "go not runnable"; exit 1; }
+            # .go-version-driven switching (what _load_versions does on cd).
+            mkdir -p /tmp/go-test && cd /tmp/go-test
+            goenv local "$(goenv global)"
+            go version | grep -q "go$(goenv version-name)" || { echo ".go-version switch failed"; exit 1; }
+            echo "goenv OK"
+          '
+
+      - name: Test — Git Credential Manager configured
+        run: |
+          docker exec dev-env bash -lc '
+            set -e
+            command -v git-credential-manager > /dev/null
+            [ "$(git config --system credential.credentialStore)" = "cache" ]
+            [ "$(git config --system credential.gitHubAuthModes)" = "devicecode" ]
+            # Credential helper resolves through GCM.
+            git config --show-origin credential.helper | grep -q credential-manager
+            echo "GCM config OK"
+          '
+
+      - name: Test — Copilot CLI installed and configured
+        run: |
+          docker exec dev-env bash -lc '
+            set -e
+            copilot --version | grep -q "GitHub Copilot CLI"
+            # BYOK env vars wired through compose.
+            [ -n "$COPILOT_PROVIDER_BASE_URL" ]
+            [ -n "$COPILOT_MODEL" ]
+            [ -n "$COPILOT_PROVIDER_API_KEY" ]
+            # Container MCP config mounted and valid JSON with expected servers.
+            python3 -m json.tool "${HOME}/.copilot/mcp-config.json" > /dev/null
+            grep -q context7 "${HOME}/.copilot/mcp-config.json"
+            grep -q playwright "${HOME}/.copilot/mcp-config.json"
+            # node/npx shims present so stdio MCP servers can spawn.
+            command -v node && command -v npx
+            echo "Copilot CLI OK"
+          '
+
+      - name: Test — shell environment sources cleanly (bash + zsh)
+        run: |
+          # -w /tmp keeps _load_versions' startup call away from any stale
+          # .go-version/.nvmrc in a mounted projects dir.
+          docker exec -w /tmp dev-env bash -lc 'true'   # bash.rc sourced without error
+          docker exec -w /tmp dev-env zsh -ic 'exit'    # zsh.rc sourced without error
+          docker exec -w /tmp dev-env bash -ic 'type _load_versions xvfb-start git-check > /dev/null && echo "shell helpers OK"'
+
+      - name: Dump logs on failure
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail=100 || true
+          docker exec dev-env bash -lc 'cat "${HOME}/.copilot/logs/"*.log 2>/dev/null | tail -50' || true
+
+      - name: Teardown
+        if: always()
+        run: docker compose down -v --remove-orphans || true
