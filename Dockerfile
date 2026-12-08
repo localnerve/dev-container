@@ -99,7 +99,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     \
     # --- Git Credential Manager ---
+    # GCM release assets use x64/arm64 naming; dpkg uses amd64 on x86_64.
     && ARCH=$(dpkg --print-architecture) \
+    && if [ "$ARCH" = "amd64" ]; then ARCH=x64; fi \
     && curl ${CURL_OPTS} \
        "https://github.com/git-ecosystem/git-credential-manager/releases/download/v${GCM_VERSION}/gcm-linux-${ARCH}-${GCM_VERSION}.deb" \
        -o /tmp/gcm.deb \
