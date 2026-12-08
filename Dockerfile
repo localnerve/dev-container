@@ -123,14 +123,15 @@ RUN if [ ! -x "$PUPPETEER_EXECUTABLE_PATH" ]; then \
 # =============================================================================
 # OpenBao CLI — secrets management
 # =============================================================================
+# OpenBao assets use lowercase "linux" + dpkg-style arch names (amd64/arm64),
+# so dpkg --print-architecture maps directly — no translation needed.
 RUN BAO_ARCH=$(dpkg --print-architecture) \
     && case "${BAO_ARCH}" in \
-         amd64) BAO_ARCH="x86_64" ;; \
-         arm64) BAO_ARCH="arm64" ;; \
+         amd64|arm64) ;; \
          *) echo "Unsupported arch: ${BAO_ARCH}"; exit 1 ;; \
        esac \
     && curl ${CURL_OPTS} \
-       "https://github.com/openbao/openbao/releases/download/v${BAO_VERSION}/openbao_${BAO_VERSION}_Linux_${BAO_ARCH}.tar.gz" \
+       "https://github.com/openbao/openbao/releases/download/v${BAO_VERSION}/openbao_${BAO_VERSION}_linux_${BAO_ARCH}.tar.gz" \
        -o /tmp/bao.tar.gz \
     && tar -xzf /tmp/bao.tar.gz -C /usr/local/bin bao \
     && rm /tmp/bao.tar.gz \
