@@ -23,6 +23,9 @@ permissions:
 
 env:
   # Stand-ins for host-only .env values so compose interpolation succeeds.
+  # None of these need to be real credentials: CI never exercises DuckDNS
+  # TLS, BYOK model calls, or real secrets — dummies keep the smoke test
+  # hermetic and free of repository secrets.
   PROJECTS_PATH: /tmp/ci-projects
   SSH_AUTH_SOCK: /tmp/ci-ssh-agent.sock
   DOCKER_SOCK: /var/run/docker.sock
@@ -32,6 +35,15 @@ env:
   CONTEXT7_API_KEY: ci-dummy-key
   LOCAL_AI_PORT: "1234"
   LOCAL_AI_MODEL: ci-dummy-model
+  # Version pins (compose interpolates these without defaults for the
+  # caddy/openbao images; build args have their own Dockerfile defaults).
+  CDD_VERSION: 2.11.9
+  BAO_VERSION: 2.7.3
+  USERNAME: vscode
+  # Referenced only in commented-out examples inside load-secrets; blank
+  # stubs silence compose's "variable is not set" warnings.
+  MY_DB_PASSWORD: ""
+  MY_API_KEY: ""
 
 jobs:
   verify:
