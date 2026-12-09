@@ -58,6 +58,11 @@ jobs:
         run: |
           mkdir -p "${PROJECTS_PATH}"
           touch "${SSH_AUTH_SOCK}"
+          # Compose bind-mounts these host files into the container. GHA runners
+          # don't have them, and Docker would auto-create DIRECTORIES at the mount
+          # points (git then warns "Is a directory"). Supply empty stub files so
+          # the mounts behave like a minimal host setup.
+          touch "${HOME}/.gitconfig" "${HOME}/.gitconfig.local"
 
       - name: Build dev-workstation image
         run: docker compose build dev-workstation

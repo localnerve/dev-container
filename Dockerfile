@@ -280,7 +280,11 @@ RUN chown -R ${USERNAME}:${USERNAME} ${GOENV_ROOT}
 # GCM — system config as root
 # =============================================================================
 USER root
+# `git-credential-manager configure` writes the helper into the GLOBAL config,
+# which compose bind-mounts over with the host's ~/.gitconfig (or a CI stub).
+# Also set it at system scope so the helper survives any global-config overwrite.
 RUN git-credential-manager configure \
+    && git config --system credential.helper /usr/local/bin/git-credential-manager \
     && git config --system credential.gitHubAuthModes devicecode \
     && git config --system credential.credentialStore cache \
     && git config --system credential.cacheOptions "--timeout ${GCM_CACHE_TIMEOUT}" \
