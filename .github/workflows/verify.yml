@@ -75,8 +75,11 @@ jobs:
           # Admin API reachable and serving the loaded config (proves the
           # Caddyfile parsed, including the conf.d import). Port 2019 is not
           # published to the host, so query from inside the container.
+          # NOTE: assert on .admin.listen — with an empty conf.d glob the
+          # repo Caddyfile defines no site blocks, so .apps.http.servers is
+          # absent from a *successful* parse (verified locally).
           docker exec dev-container-caddy-1 sh -c \
-            'wget -qO- http://localhost:2019/config/' | jq -e '.apps.http.servers' > /dev/null
+            'wget -qO- http://localhost:2019/config/' | jq -e '.admin.listen == "0.0.0.0:2019"' > /dev/null
           echo "Caddy admin API OK"
           # Container-to-container networking on the shared compose network.
           docker exec dev-container-caddy-1 wget --spider -q http://openbao-server:8200/v1/sys/health
