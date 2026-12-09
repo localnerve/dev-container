@@ -13,6 +13,13 @@ export CHROMEDRIVER_BIN=/usr/bin/chromedriver
 export NVM_DIR="${HOME}/.nvm"
 [ -s "${NVM_DIR}/nvm.sh" ] && \. "${NVM_DIR}/nvm.sh"
 
+# An interrupted `nvm install` (ctrl+c, closed terminal) leaves its per-version
+# mkdir lock behind in ${NVM_DIR}/.cache/locks/, and nvm then blocks every later
+# install waiting for it — by default forever (NVM_INSTALL_LOCK_STALE=0). Steal
+# locks abandoned more than 15 minutes ago so a hung shell can't outlive the
+# install that created it.
+export NVM_INSTALL_LOCK_STALE="${NVM_INSTALL_LOCK_STALE:-15}"
+
 # goenv
 export GOENV_ROOT="${HOME}/.goenv"
 export GOPATH="${HOME}/go"
@@ -20,6 +27,46 @@ export GOENV_DISABLE_GOPATH=1
 export PATH="${GOENV_ROOT}/bin:${PATH}"
 eval "$(goenv init -)"
 export PATH="${PATH}:${GOPATH}/bin"
+
+# Install the version pinned in .nvmrc in the background so shell startup and
+# cd never block on a download. A pidfile guard keeps multiple shells from
+# spawning duplicate installs; nvm's own per-version lock serializes anything
+# that slips through. Progress lands in ~/.cache/nvm-autoinstall/<version>.log.
+_nvm_install_pinned_background() {
+    local version="$1"
+    local state_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/nvm-autoinstall"
+    local safe_version pidfile logfile installer_pid
+
+    safe_version="$(printf '%s' "${version}" | tr -c 'a-zA-Z0-9._+' '_')"
+    pidfile="${state_dir}/${safe_version}.pid"
+    logfile="${state_dir}/${safe_version}.log"
+
+    if ! command mkdir -p "${state_dir}" 2>/dev/null; then
+        echo "node ${version}: cannot write to ${state_dir} — run 'nvm install' manually." >&2
+        return 1
+    fi
+
+    # Another shell is already installing this version.
+    if [[ -s "${pidfile}" ]] && kill -0 "$(cat "${pidfile}")" 2>/dev/null; then
+        echo "node ${version}: background install already running (log: ${logfile})"
+        return 0
+    fi
+
+    command rm -f "${pidfile}"
+    nohup bash -c '
+        . "${NVM_DIR}/nvm.sh"
+        nvm install "$1"
+        rc=$?
+        command rm -f "$2"
+        exit $rc
+    ' _ "${version}" "${pidfile}" >"${logfile}" 2>&1 &
+    installer_pid=$!
+    printf '%s\n' "${installer_pid}" > "${pidfile}"
+
+    echo "node ${version} (pinned in .nvmrc) is not installed — installing in the background."
+    echo "  progress: ${logfile}"
+    echo "  it will be picked up on the next cd or new shell; this shell keeps node $(nvm version)."
+}
 
 # auto-switch Node/Go versions based on .nvmrc/.go-version in the current dir.
 # Triggered by the sourcing shell's stub (bash: cd/pushd/popd aliases; zsh: chpwd).
@@ -30,10 +77,12 @@ _load_versions() {
     nvmrc_path="$(nvm_find_nvmrc)"
 
     if [[ -n "$nvmrc_path" ]]; then
+        local nvmrc_version
+        nvmrc_version="$(cat "${nvmrc_path}")"
         local nvmrc_node_version
-        nvmrc_node_version="$(nvm version "$(cat "${nvmrc_path}")")"
+        nvmrc_node_version="$(nvm version "${nvmrc_version}")"
         if [[ "$nvmrc_node_version" == "N/A" ]]; then
-            nvm install
+            _nvm_install_pinned_background "${nvmrc_version}"
         elif [[ "$nvmrc_node_version" != "$node_version" ]]; then
             nvm use
         fi
