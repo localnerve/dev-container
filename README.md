@@ -6,30 +6,26 @@ This project delivers a Linux/ARM64 web development workstation optimized for Do
 
 ![Compose Visualization](docs/architecture.svg)
 
-## v1.14.0
+## v1.14.3
 
 ### Release Notes
 
-#### Language Updates
-| Language | Previous Version | Current Version |
-| --- | --- | --- |
-| Golang | 1.26.5 | 1.27.4 |
+#### New Security Document
+* [Local AI Security](docs/security/local-ai-security.md)
 
-> This is a big jump. Required updates to all go projects to avoid multiple version support.
+#### Breaking Copilot-cli Support Change
+* Now uses `providers.json` to define the local AI model, port, and capabilities.
+* Removed the previous .env variables, except CONTEXT7_API_KEY for the MCP server.
+* New COPILOT_MODEL environment variable selects the definition at startup from the providers.json by `provider/id` value.
 
 #### Package Updates
 | Package | Previous Version | Current Version |
 | --- | --- | --- |
-| Goenv | 3.2.2 | 3.2.3 |
+| Copilot-cli | 1.0.123 | 1.0.125 |
 
 > Small service bump
 
-#### **New Package Added**
-| Package | Version |
-| --- | --- |
-| Copilot-cli | 1.0.123 |
-
-> Added Github Copilot-CLI to allow the use of local AI provided by the host
+> v1.14.0 Added Github Copilot-CLI to allow the use of local AI provided by the host
 
 ### Versions
 
@@ -41,7 +37,7 @@ This project delivers a Linux/ARM64 web development workstation optimized for Do
 | Goenv | 3.2.3 |
 | GCM | 3.1.0 |
 | Bao | 2.7.3 |
-| Copilot | 1.0.123 |
+| Copilot | 1.0.125 |
 | Caddy | serfriz/caddy-duckdns:2.11.9 |
 
 > Update all package version pins in .env file: Nvm, Goenv, GCM, GCP, BAO, Caddy
@@ -83,19 +79,20 @@ This project delivers a Linux/ARM64 web development workstation optimized for Do
 
 The `dev-workstation` image ships the GitHub Copilot CLI \(pinned by `GCP_VERSION`\). Open a terminal in the container and run `copilot`.
 
-**Local AI via BYOK.** Model requests go to an OpenAI-compatible server on the host \(e.g. LM Studio\) through env vars wired in `docker-compose.yml` \(`x-copilot-env`\):
+**Local AI via BYOK.** Model requests go to an OpenAI-compatible server on the host \(e.g. LM Studio\). The provider and models are defined in a container-specific [providers.json](providers.json), bind-mounted read-only at `~/.copilot/providers.json`. It is maintained separately from any `providers.json` on the host, which is never mounted.
 
-| Variable | Source |
+| Setting | Where |
 | --- | --- |
-| `COPILOT_PROVIDER_BASE_URL` | `http://host.docker.internal:${LOCAL_AI_PORT}/v1` |
-| `COPILOT_MODEL` | `${LOCAL_AI_MODEL}` — must exactly match the model id served by LM Studio \(check its `/v1/models` endpoint\) |
-| `COPILOT_PROVIDER_API_KEY` | dummy value; a local server needs no auth |
+| Server URL | `providers[].baseUrl` — `http://host.docker.internal:1234/v1` \(the file can't read env vars, so the port is set here\) |
+| Model name sent to LM Studio | `models[].wireModel` — must exactly match the id served by LM Studio \(check its `/v1/models` endpoint\) |
+| Reasoning levels | `models[].capabilities.supports.reasoning_effort` |
+| Default model | `COPILOT_MODEL` in `docker-compose.yml` \(`x-copilot-env`\), as `PROVIDER-NAME/MODEL-ID` from `providers.json` — defaults to `lmstudio/qwen4-35b-a3b`; override with `COPILOT_MODEL` in `.env` |
 
-The model must support tool calling and streaming, or the CLI will error. Set `LOCAL_AI_PORT` / `LOCAL_AI_MODEL` in `.env`.
+The model must support tool calling and streaming, or the CLI will error. Choose the reasoning level with `copilot --reasoning-effort xhigh`, or in `/model` with the left/right arrow keys. After editing `providers.json` on the host, restart the CLI; if the change doesn't show up, restart the container \(single-file bind mounts can go stale when an editor replaces the file\).
 
 **GitHub features \(optional, one-time login\).** BYOK covers model calls only. GitHub-hosted features — the built-in GitHub MCP server, code search, `/delegate` — need a separate GitHub sign-in. Run `copilot` in the container and `/login`; headless/devcontainer environments default to the device-code flow \(enter the shown code at github.com/login/device\). The token persists in the `copilot-state` named volume across rebuilds. Note: GCM credentials are git-only and are *not* visible to the Copilot CLI.
 
-**MCP servers.** A container-specific [mcp-config.json](mcp-config.json) is bind-mounted read-only at `~/.copilot/mcp-config.json`; your host agents dir \(`~/.copilot/agents`\), if present, is mounted read-only too. The Context7 server key comes from `CONTEXT7_API_KEY` in `.env` \(expanded at runtime, never stored in the repo\).
+**MCP servers.** Like `providers.json`, a container-specific [mcp-config.json](mcp-config.json) is bind-mounted read-only at `~/.copilot/mcp-config.json`; your host agents dir \(`~/.copilot/agents`\), if present, is mounted read-only too. The Context7 server key comes from `CONTEXT7_API_KEY` in `.env` \(expanded at runtime, never stored in the repo\).
 
 ## Usage
 
@@ -135,3 +132,5 @@ The `update-seccomp-profile.yml` GitHub Action runs weekly to:
 * Full analysis on this dev-container's [security](docs/security/security.md) profile, and architecture decisions. Covers why DinD is not required on MacOS for a typical developer threat model.
 
 * A discussion of the trade-offs between [DinD and DooD](docs/security/dind-dood-security.md).
+
+* Risks specific to [local AI](docs/security/local-ai-security.md): Copilot CLI in the container reaching LM Studio on the host.

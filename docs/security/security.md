@@ -177,6 +177,8 @@ The generated profile will be significantly smaller (~140 entries vs your ~250) 
 
 * [An analysis of DinD vs DooD](dind-dood-security.md). A discussion of the costs associated with running DinD in a devcontainer.
 
+* [Local AI security](local-ai-security.md). Risks specific to Copilot CLI in the container reaching LM Studio on the host through `host.docker.internal:1234`, including LM Studio's MCP and model-management APIs, which bypass the Docker Desktop VM boundary described above.
+
 * Useful command to verify the root permissions in the container:
 ```bash
 find / -xdev -group root -perm -020 -type f 2>/dev/null | grep -v '^/proc'

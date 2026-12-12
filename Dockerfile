@@ -2,7 +2,7 @@
 # Version pins — update defaults only here, see env, compose for current versions
 # =============================================================================
 ARG GCM_VERSION=3.1.0
-ARG GCP_VERSION=1.0.123
+ARG GCP_VERSION=1.0.125
 ARG BAO_VERSION=2.7.3
 
 ARG NODE_VERSIONS="22 24"
@@ -206,10 +206,10 @@ RUN curl ${CURL_OPTS} https://raw.githubusercontent.com/nvm-sh/nvm/v${NVM_VERSIO
 # and nvm-managed Node versions are pruned/ad-hoc by design, so tying copilot
 # to any of them would be fragile.
 #
-# In-container usage relies on BYOK env vars (wired in docker-compose.yml):
-#    COPILOT_PROVIDER_BASE_URL  -> host LM Studio via host.docker.internal
-#    COPILOT_MODEL              -> model id as served by LM Studio
-#    COPILOT_PROVIDER_API_KEY   -> dummy value; local server needs no auth
+# In-container BYOK models come from the repo's providers.json, bind-mounted
+# read-only at ~/.copilot/providers.json (host LM Studio via
+# host.docker.internal). COPILOT_MODEL (docker-compose.yml) picks the default
+# as PROVIDER-NAME/MODEL-ID.
 # GitHub-hosted features (GitHub MCP server, code search) need a separate
 # one-time `copilot` /login device-code flow; the token persists in ~/.copilot.
 #
