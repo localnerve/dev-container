@@ -1,0 +1,29 @@
+{
+  "providers": [
+    {
+      "name": "lmstudio",
+      "type": "openai",
+      "baseUrl": "http://host.docker.internal:1234/v1",
+      "modelProvider": "lm_studio"
+    }
+  ],
+  "models": [
+    {
+      "id": "qwen4-35b-a3b",
+      "provider": "lmstudio",
+      "wireModel": "unsloth/qwen4-35b-a3b-ud-q4-k-m-reasoning",
+      "name": "qwen4-35b-a3b Local",
+      "maxPromptTokens": 98304,
+      "maxOutputTokens": 32768,
+      "maxContextWindowTokens": 131072,
+      "capabilities": {
+        "supports": {
+          "toolCalls": true,
+          "streaming": true,
+          "vision": true,
+          "reasoning_effort": ["low", "high", "xhigh"]
+        }
+      }
+    }
+  ]
+}

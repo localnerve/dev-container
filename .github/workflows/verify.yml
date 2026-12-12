@@ -33,8 +33,6 @@ env:
   DUCKDNS_TOKEN: ci-dummy-token
   BAO_TOKEN: root
   CONTEXT7_API_KEY: ci-dummy-key
-  LOCAL_AI_PORT: "1234"
-  LOCAL_AI_MODEL: ci-dummy-model
   # Version pins (compose interpolates these without defaults for the
   # caddy/openbao images; build args have their own Dockerfile defaults).
   CDD_VERSION: 2.11.9
@@ -163,10 +161,12 @@ jobs:
           docker exec dev-env bash -lc '
             set -e
             copilot --version | grep -q "GitHub Copilot CLI"
-            # BYOK env vars wired through compose.
-            [ -n "$COPILOT_PROVIDER_BASE_URL" ]
+            # Default model wired through compose.
             [ -n "$COPILOT_MODEL" ]
-            [ -n "$COPILOT_PROVIDER_API_KEY" ]
+            # Container BYOK providers mounted and valid JSON with reasoning levels.
+            python3 -m json.tool "${HOME}/.copilot/providers.json" > /dev/null
+            grep -q host.docker.internal "${HOME}/.copilot/providers.json"
+            grep -q reasoning_effort "${HOME}/.copilot/providers.json"
             # Container MCP config mounted and valid JSON with expected servers.
             python3 -m json.tool "${HOME}/.copilot/mcp-config.json" > /dev/null
             grep -q context7 "${HOME}/.copilot/mcp-config.json"

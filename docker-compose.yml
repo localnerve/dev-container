@@ -4,7 +4,7 @@ x-dev-build: &dev-build
     USERNAME: ${USERNAME:-vscode}
     BAO_VERSION: ${BAO_VERSION:-2.7.3}
     GCM_VERSION: ${GCM_VERSION:-3.1.0}
-    GCP_VERSION: ${GCP_VERSION:-1.0.123}
+    GCP_VERSION: ${GCP_VERSION:-1.0.125}
     NVM_VERSION: ${NVM_VERSION:-0.41.0}
     GOENV_VERSION: ${GOENV_VERSION:-3.2.3}
     NODE_VERSIONS: "22 24"              # space delim for multi version support
@@ -24,9 +24,11 @@ x-bao-env: &bao-env
 
 x-copilot-env: &copilot-env
   CONTEXT7_API_KEY: ${CONTEXT7_API_KEY:?set CONTEXT7_API_KEY in .env}
-  COPILOT_PROVIDER_BASE_URL: http://host.docker.internal:${LOCAL_AI_PORT}/v1
-  COPILOT_MODEL: ${LOCAL_AI_MODEL}
-  COPILOT_PROVIDER_API_KEY: byok
+  # BYOK providers/models live in ./providers.json (bind-mounted below), which
+  # takes precedence over COPILOT_PROVIDER_* env vars. COPILOT_MODEL picks the
+  # default as PROVIDER-NAME/MODEL-ID from that file; keep it in step with
+  # providers.json. Optional override: COPILOT_MODEL in .env.
+  COPILOT_MODEL: ${COPILOT_MODEL:-lmstudio/qwen4-35b-a3b}
 
 services:
   dev-workstation:
@@ -62,6 +64,7 @@ services:
       - copilot-state:/home/vscode/.copilot                         # CLI state (login, sessions), survives rebuilds
       - ~/.copilot/agents:/home/vscode/.copilot/agents:ro           # your agents, live from the host
       - ./mcp-config.json:/home/vscode/.copilot/mcp-config.json:ro  # container-specific MCP config
+      - ./providers.json:/home/vscode/.copilot/providers.json:ro    # container-specific BYOK models
 
     environment:
       <<: [*bao-env, *copilot-env]
