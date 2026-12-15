@@ -2,7 +2,9 @@
 
 > A webdev workstation for multiple projects
 
-This project delivers a Linux/ARM64 web development workstation optimized for Docker Desktop on macOS, designed to streamline modern full-stack workflows with automatic Node.js and Go version switching. It provides comprehensive browser testing capabilities via Playwright and Puppeteer across all three engines—including headful debugging via VNC—while integrating essential sidecar services like Caddy for SSL authentication testing and OpenBao for secrets management. The environment also features Docker-outside-of-Docker (DooD) support for running Testcontainers against the host daemon, backed by a secure, auto-maintained seccomp profile.
+![Development Container Workstation](docs/images/dev-container.jpg)
+
+This project delivers a Linux/ARM64 web development workstation (builds on Linux/AMD64, too) optimized for Docker Desktop on macOS, designed to streamline modern full-stack workflows with automatic Node.js and Go version switching. It provides comprehensive browser testing capabilities via Playwright and Puppeteer across all three engines—including headful debugging via VNC—while integrating essential sidecar services like Caddy for SSL authentication testing and OpenBao for secrets management. The environment also features Docker-outside-of-Docker (DooD) support for running Testcontainers against the host daemon, backed by a secure, auto-maintained seccomp profile.
 
 ![Compose Visualization](docs/architecture.svg)
 
@@ -134,3 +136,5 @@ The `update-seccomp-profile.yml` GitHub Action runs weekly to:
 * A discussion of the trade-offs between [DinD and DooD](docs/security/dind-dood-security.md).
 
 * Risks specific to [local AI](docs/security/local-ai-security.md): Copilot CLI in the container reaching LM Studio on the host.
+
+![ARM64 Development Workstation](docs/images/dev-container-2.png)
