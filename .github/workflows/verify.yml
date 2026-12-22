@@ -36,7 +36,7 @@ env:
   # Version pins (compose interpolates these without defaults for the
   # caddy/openbao images; build args have their own Dockerfile defaults).
   CDD_VERSION: 2.11.9
-  BAO_VERSION: 2.7.3
+  BAO_VERSION: 2.7.4
   USERNAME: vscode
   # Referenced only in commented-out examples inside load-secrets; blank
   # stubs silence compose's "variable is not set" warnings.

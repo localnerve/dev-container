@@ -2,44 +2,29 @@
 
 > A webdev workstation for multiple projects
 
-![Development Container Workstation](docs/images/dev-container.jpg)
+![Development Container Workstation](docs/images/dev-container.webp)
 
 This project delivers a Linux/ARM64 web development workstation (builds on Linux/AMD64, too) optimized for Docker Desktop on macOS, designed to streamline modern full-stack workflows with automatic Node.js and Go version switching. It provides comprehensive browser testing capabilities via Playwright and Puppeteer across all three engines—including headful debugging via VNC—while integrating essential sidecar services like Caddy for SSL authentication testing and OpenBao for secrets management. The environment also features Docker-outside-of-Docker (DooD) support for running Testcontainers against the host daemon, backed by a secure, auto-maintained seccomp profile.
 
 ![Compose Visualization](docs/architecture.svg)
 
-## v1.14.3
+## v1.14.4
 
 ### Release Notes
 
-#### New Security Document
-* [Local AI Security](docs/security/local-ai-security.md)
-
-#### Breaking Copilot-cli Support Change
-* Now uses `providers.json` to define the local AI model, port, and capabilities.
-* Removed the previous .env variables, except CONTEXT7_API_KEY for the MCP server.
-* New COPILOT_MODEL environment variable selects the definition at startup from the providers.json by `provider/id` value.
-
-#### Package Updates
-| Package | Previous Version | Current Version |
-| --- | --- | --- |
-| Copilot-cli | 1.0.123 | 1.0.125 |
-
-> Small service bump
-
-> v1.14.0 Added Github Copilot-CLI to allow the use of local AI provided by the host
+See [docs/releases/1.14.4.md](docs/releases/1.14.4.md) for the current release notes. Previous releases: [v1.14.3](docs/releases/1.14.3.md).
 
 ### Versions
 
 | Package | Version(s) |
 | --- | --- |
 | Node | 22, 24 |
-| Nvm | 0.41.0 |
+| Nvm | 0.42.0 |
 | Golang | 1.27.4 |
 | Goenv | 3.2.3 |
 | GCM | 3.1.0 |
-| Bao | 2.7.3 |
-| Copilot | 1.0.125 |
+| Bao | 2.7.4 |
+| Copilot | 1.0.129 |
 | Caddy | serfriz/caddy-duckdns:2.11.9 |
 
 > Update all package version pins in .env file: Nvm, Goenv, GCM, GCP, BAO, Caddy
@@ -137,4 +122,4 @@ The `update-seccomp-profile.yml` GitHub Action runs weekly to:
 
 * Risks specific to [local AI](docs/security/local-ai-security.md): Copilot CLI in the container reaching LM Studio on the host.
 
-![ARM64 Development Workstation](docs/images/dev-container-2.png)
+![ARM64 Development Workstation](docs/images/dev-container-2.webp)
