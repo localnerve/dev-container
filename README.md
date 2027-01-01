@@ -4,15 +4,15 @@
 
 ![Development Container Workstation](docs/images/dev-container.webp)
 
-This project delivers a Linux/ARM64 web development workstation (builds on Linux/AMD64, too) optimized for Docker Desktop on macOS, designed to streamline modern full-stack workflows with automatic Node.js and Go version switching. It provides comprehensive browser testing capabilities via Playwright and Puppeteer across all three engines—including headful debugging via VNC—while integrating essential sidecar services like Caddy for SSL authentication testing and OpenBao for secrets management. The environment also features Docker-outside-of-Docker (DooD) support for running Testcontainers against the host daemon, backed by a secure, auto-maintained seccomp profile.
+This project delivers a Linux/ARM64 web development workstation (builds on Linux/AMD64, too) optimized for Docker Desktop on macOS, designed to streamline modern full-stack workflows with automatic Node.js and Go version switching, plus a Rust and WebAssembly toolchain. It provides comprehensive browser testing capabilities via Playwright and Puppeteer across all three engines—including headful debugging via VNC—while integrating essential sidecar services like Caddy for SSL authentication testing and OpenBao for secrets management. The environment also features Docker-outside-of-Docker (DooD) support for running Testcontainers against the host daemon, backed by a secure, auto-maintained seccomp profile.
 
 ![Compose Visualization](docs/architecture.svg)
 
-## v1.14.4
+## v1.15.0
 
 ### Release Notes
 
-See [docs/releases/1.14.4.md](docs/releases/1.14.4.md) for the current release notes. Previous releases: [v1.14.3](docs/releases/1.14.3.md).
+See [docs/releases/1.15.0.md](docs/releases/1.15.0.md) for the current release notes. Previous releases: [v1.14.4](docs/releases/1.14.4.md), [v1.14.3](docs/releases/1.14.3.md).
 
 ### Versions
 
@@ -21,18 +21,21 @@ See [docs/releases/1.14.4.md](docs/releases/1.14.4.md) for the current release n
 | Node | 22, 24 |
 | Nvm | 0.42.0 |
 | Golang | 1.27.4 |
-| Goenv | 3.2.3 |
+| Goenv | 3.2.4 |
+| Rustup | 1.29.3 |
+| Wasm-pack | 0.15.2 |
 | GCM | 3.1.0 |
 | Bao | 2.7.4 |
 | Copilot | 1.0.129 |
 | Caddy | serfriz/caddy-duckdns:2.11.9 |
 
-> Update all package version pins in .env file: Nvm, Goenv, GCM, GCP, BAO, Caddy
+> Update all package version pins in .env file: Nvm, Goenv, Rustup, Wasm-pack, GCM, GCP, BAO, Caddy
 > Update language version support and default version at top of `docker-compose.yml`
 
 ### Features
 
 * Multiple Node.js versions (nvm) + multiple Go versions \(goenv\)
+* Rust \(rustup\) and wasm-pack, with the toolchain in a named volume. [See below](#rust-and-webassembly)
 * Base Chromium
 * GCM \(git-credential-manager\) with an in-memory cache store \(that expires and requires re-login\)
   - May need to run `printf "protocol=https\nhost=github.com\n" | git credential-manager erase` in the container to force clear the cache and reauthenticate. Shell functions:
@@ -61,6 +64,25 @@ See [docs/releases/1.14.4.md](docs/releases/1.14.4.md) for the current release n
   - Preconfigured `secret` and `apps` paths
 * GitHub Copilot CLI \(standalone binary, no Node dependency\) wired to a host local-AI server via BYOK
   - See [Copilot CLI in the container](#copilot-cli-in-the-container)
+
+## Rust and WebAssembly
+
+The image has `rustup` and `wasm-pack`, but not the Rust toolchain, which would add about 850 MB. Install it once, from a shell in the container:
+
+```bash
+rust-setup            # latest stable, with rustfmt, clippy and the wasm32-unknown-unknown target
+rust-setup 1.101.0    # or a specific version
+```
+
+It goes to the `rust-cache` named volume, so it survives image rebuilds. Run `rust-setup` again to update. A project that has a `rust-toolchain.toml` gets its own version automatically.
+
+**Build output is not in `./target`.** `/workspace` is shared with macOS, and the two would overwrite each other's binaries there. `CARGO_TARGET_DIR` puts the output of all projects in `~/.cache/rust/target`. For a script that expects `./target`, run it with `CARGO_TARGET_DIR=target`, and don't build that project on macOS as well.
+
+Build output adds up. To free the space:
+
+```bash
+rm -rf ~/.cache/rust/target
+```
 
 ## Copilot CLI in the container
 

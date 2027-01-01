@@ -5,6 +5,7 @@
 #   - caddy network (admin API + conf.d import)
 #   - openbao (server health + KV seeding via load-secrets)
 #   - nvm node switching, goenv versioning
+#   - Rust toolchain setup, wasm-pack build
 #   - GCM system configuration
 #   - copilot CLI install + MCP config validity
 #
@@ -131,17 +132,43 @@ jobs:
         run: |
           # -w /tmp: the default WORKDIR (/workspace) may carry a stale
           # .go-version from a mounted projects dir; test from neutral ground.
-          docker exec -w /tmp dev-env bash -lc '
+          GOENV_PIN=$(sed -n 's/^ARG GOENV_VERSION=//p' Dockerfile)
+          docker exec -w /tmp -e GOENV_PIN="${GOENV_PIN}" dev-env bash -lc '
             set -e
             eval "$(goenv init -)"
-            goenv --version > /dev/null
+            # Matches the pin in the Dockerfile, and did not install its tools.
+            goenv --version | grep -qF "${GOENV_PIN}" || { echo "goenv version is not ${GOENV_PIN}"; exit 1; }
+            [ ! -e "${GOENV_ROOT}/shared/go-mod" ] || { echo "goenv default tools were installed"; exit 1; }
             # Pinned Go version installed and active.
             go version | grep -q "go1\." || { echo "go not runnable"; exit 1; }
             # .go-version-driven switching (what _load_versions does on cd).
             mkdir -p /tmp/go-test && cd /tmp/go-test
-            goenv local "$(goenv global)"
+            goenv version-name > .go-version
             go version | grep -q "go$(goenv version-name)" || { echo ".go-version switch failed"; exit 1; }
+            # Compiling needs more of the Go tree than `go version` does.
+            printf "package main\n\nfunc main() { println(42) }\n" > main.go
+            go run main.go 2>&1 | grep -q 42 || { echo "go build failed"; exit 1; }
             echo "goenv OK"
+          '
+
+      - name: Test — Rust and wasm-pack work
+        run: |
+          # Installs the toolchain into the rust-cache volume, as a user would.
+          docker exec -w /tmp dev-env bash -ic 'rust-setup'
+          docker exec -w /tmp dev-env bash -lc '
+            set -e
+            cargo new --lib rust-test && cd rust-test
+            printf "\n[lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n" >> Cargo.toml
+            cargo add wasm-bindgen
+            printf "use wasm_bindgen::prelude::*;\n\n#[wasm_bindgen]\npub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n" > src/lib.rs
+            cargo fmt --check
+            # Native build proves that linking works, wasm-pack the wasm target.
+            cargo build
+            wasm-pack build --target nodejs
+            [ "$(node -p "require(\"./pkg/rust_test.js\").add(2, 3)")" = "5" ]
+            # Build output belongs in the volume, not in the project.
+            [ ! -e target ] && [ -d "${CARGO_TARGET_DIR}" ]
+            echo "Rust + wasm-pack OK"
           '
 
       - name: Test — Git Credential Manager configured

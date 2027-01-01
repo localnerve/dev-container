@@ -6,7 +6,9 @@ x-dev-build: &dev-build
     GCM_VERSION: ${GCM_VERSION:-3.1.0}
     GCP_VERSION: ${GCP_VERSION:-1.0.129}
     NVM_VERSION: ${NVM_VERSION:-0.42.0}
-    GOENV_VERSION: ${GOENV_VERSION:-3.2.3}
+    GOENV_VERSION: ${GOENV_VERSION:-3.2.4}
+    RUSTUP_VERSION: ${RUSTUP_VERSION:-1.29.3}
+    WASM_PACK_VERSION: ${WASM_PACK_VERSION:-0.15.2}
     NODE_VERSIONS: "22 24"              # space delim for multi version support
     NODE_DEFAULT: "24"
     GO_VERSIONS: "1.27.4"               # space delim for multi version support
@@ -59,6 +61,11 @@ services:
       # host's own Playwright cache, since browser binaries are
       # platform-specific (see playwright-cache volume note below).
       - playwright-cache:/home/vscode/.cache/ms-playwright
+
+      # Rust toolchains, downloaded crates, build output and wasm-pack's tools.
+      # Filled by `rust-setup` and by builds, so the image stays small and a
+      # rebuild doesn't download it all again.
+      - rust-cache:/home/vscode/.cache/rust
 
       # Copilot mounts
       - copilot-state:/home/vscode/.copilot                         # CLI state (login, sessions), survives rebuilds
@@ -213,6 +220,7 @@ volumes:
   openbao-logs:
     name: openbao-logs
   playwright-cache:
+  rust-cache:
   caddy_data:
     external: true   # reuse the volume from your existing caddy-local compose project
     name: caddy-local_caddy_data   # match whatever docker volume ls shows for your existing caddy_data

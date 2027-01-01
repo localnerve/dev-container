@@ -24,9 +24,11 @@ Run this whenever `.env.example` pins are older than upstream latest.
 For each variable at the top of `.env.example`, follow its link and determine the
 latest version:
 
-- **GitHub releases** (GCM, GCP/copilot-cli, BAO/openbao, NVM, GOENV): use the
+- **GitHub releases** (GCM, GCP/copilot-cli, BAO/openbao, NVM, GOENV, WASM_PACK): use the
   GitHub API (`https://api.github.com/repos/<owner>/<repo>/releases/latest`) or
   the releases page.
+- **Git tags** (RUSTUP/rust-lang/rustup): rustup has no GitHub releases, use the
+  highest tag.
 - **Docker Hub tags** (CDD/serfriz/caddy-duckdns): query
   `https://hub.docker.com/v2/repositories/serfriz/caddy-duckdns/tags`.
 
@@ -36,6 +38,10 @@ Gotchas learned the hard way:
   **prerelease**, so the API reports `v3.0.2` as "latest" while this repo pins
   `3.1.0`. Always list all recent releases and compare against the current pin —
   never blindly downgrade to what `/releases/latest` says.
+- After a build, check that `goenv --version` in the image matches the pin. An earlier
+  Dockerfile cloned goenv's `master` branch and ignored `GOENV_VERSION` for months.
+- goenv 3 installs four Go tools with every Go version unless `default-tools disable`
+  runs first. Keep that step and the size guard in the Dockerfile.
 - Docker Hub tag lists include floating tags (`latest`, `2`, `2.11`) — pick the
   highest concrete semver tag, not a moving alias.
 
@@ -56,6 +62,9 @@ Dockerfile return HTTP 200 (HEAD or `-o /dev/null -w '%{http_code}'`):
 - GCM: `https://github.com/git-ecosystem/git-credential-manager/releases/download/v<VER>/gcm-linux-<arch>-<VER>.deb`
 - BAO: `https://github.com/openbao/openbao/releases/download/v<VER>/openbao_<VER>_linux_<arch>.tar.gz`
 - GCP: `.../copilot-cli/releases/download/v<VER>/copilot-linux-<arch>.tar.gz` **and** `SHA256SUMS.txt` (the Dockerfile verifies checksums by filename)
+- GOENV: `https://github.com/go-nv/goenv/releases/download/<VER>/goenv_<VER>_linux_<arch>.tar.gz` **and** `goenv_<VER>_checksums.txt`
+- RUSTUP: `https://static.rust-lang.org/rustup/archive/<VER>/<x86_64|aarch64>-unknown-linux-gnu/rustup-init` **and** `rustup-init.sha256`
+- WASM_PACK: `https://github.com/rustwasm/wasm-pack/releases/download/v<VER>/wasm-pack-v<VER>-<x86_64|aarch64>-unknown-linux-musl.tar.gz`
 - NVM: `https://raw.githubusercontent.com/nvm-sh/nvm/v<VER>/install.sh`
 
 ### 4. Update every pin location
@@ -69,7 +78,8 @@ A version lives in up to five places — update all of them in one changeset:
 5. `README.md` — Versions table
 
 Language versions (`NODE_VERSIONS`, `GO_VERSIONS`) are separate from dependency
-pins; only change them when explicitly asked.
+pins; only change them when explicitly asked. The Rust toolchain has no pin: it is
+installed into the `rust-cache` volume by `rust-setup`, never into the image.
 
 ### 5. Build and verify (see rules below)
 
@@ -91,7 +101,7 @@ A release is not done until the image builds cleanly at roughly its current size
 
    ```bash
    docker image inspect devcontainer-workstation:latest --format '{{.Size}}'
-   # Baseline as of v1.14.3/v1.14.4: 4870242026 bytes (~4.87 GB)
+   # Baseline as of v1.15.0: 5063892433 bytes (~5.06 GB)
    ```
 
 2. **Build must succeed with no errors:**
@@ -101,11 +111,11 @@ A release is not done until the image builds cleanly at roughly its current size
    ```
 
    Exit code 0, and the in-image verification steps (`bao --version`,
-   `copilot --version`) must pass — they fail the build if a pinned download is
+   `copilot --version`, `rustup --version`, `wasm-pack --version`) must pass — they fail the build if a pinned download is
    broken.
 
 3. **Size check — "roughly the same size":** the new image must be within
-   **±5%** of the baseline (≈4.6–5.1 GB against the 4.87 GB baseline). Patch/minor
+   **±5%** of the baseline (≈4.8–5.3 GB against the 5.06 GB baseline). Patch/minor
    dependency bumps should move the size by well under 1%; a larger delta means
    something unexpected got installed — investigate before shipping.
 

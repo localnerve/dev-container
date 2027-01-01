@@ -1,3 +1,4 @@
 tmp
 .env
 /conf/conf.d
+.DS_Store
