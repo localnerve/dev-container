@@ -28,6 +28,28 @@ export PATH="${GOENV_ROOT}/bin:${PATH}"
 eval "$(goenv init -)"
 export PATH="${PATH}:${GOPATH}/bin"
 
+# rust — RUSTUP_HOME, CARGO_HOME, CARGO_TARGET_DIR and WASM_PACK_CACHE are set in
+# the image. This adds the programs from `cargo install`.
+export PATH="${PATH}:${CARGO_HOME}/bin"
+
+# Install or update the Rust toolchain in the rust-cache volume. A project's
+# rust-toolchain.toml takes precedence over the default that this sets.
+# Usage: rust-setup [toolchain]   e.g. rust-setup 1.101.0 (default: stable)
+rust-setup() {
+    local toolchain="${1:-stable}"
+
+    rustup toolchain install "${toolchain}" \
+        --profile minimal \
+        --component rustfmt,clippy \
+        --target wasm32-unknown-unknown \
+        --no-self-update \
+        && rustup default "${toolchain}" \
+        && rustup set profile minimal \
+        && rustup set auto-self-update disable \
+        && rustc --version \
+        && wasm-pack --version
+}
+
 # Install the version pinned in .nvmrc in the background so shell startup and
 # cd never block on a download. A pidfile guard keeps multiple shells from
 # spawning duplicate installs; nvm's own per-version lock serializes anything
@@ -91,8 +113,10 @@ _load_versions() {
         nvm use default
     fi
 
-    if [[ -f .go-version && -r .go-version ]]; then
-        goenv local "$(cat .go-version)"
+    # goenv's shims pick the version from .go-version by themselves. Only say so
+    # when that version is missing.
+    if [[ -r .go-version ]] && ! goenv version-name > /dev/null 2>&1; then
+        echo "go $(cat .go-version) (pinned in .go-version) is not installed — run 'goenv install'."
     fi
 
     # Background fetch if in a git repo

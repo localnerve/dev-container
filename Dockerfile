@@ -11,7 +11,10 @@ ARG NVM_VERSION=0.42.0
 
 ARG GO_VERSIONS="1.27.4"
 ARG GO_DEFAULT=1.27.4
-ARG GOENV_VERSION=3.2.3
+ARG GOENV_VERSION=3.2.4
+
+ARG RUSTUP_VERSION=1.29.3
+ARG WASM_PACK_VERSION=0.15.2
 
 # GCM cache timeout in seconds (default: 30 days)
 ARG GCM_CACHE_TIMEOUT=2592000
@@ -33,6 +36,8 @@ ARG NVM_VERSION
 ARG GO_VERSIONS
 ARG GO_DEFAULT
 ARG GOENV_VERSION
+ARG RUSTUP_VERSION
+ARG WASM_PACK_VERSION
 ARG GCM_CACHE_TIMEOUT
 ARG CURL_OPTS
 
@@ -255,26 +260,101 @@ ENV GOENV_ROOT=${USER_HOME}/.goenv
 ENV GOPATH=${USER_HOME}/go
 ENV PATH="${GOENV_ROOT}/bin:${PATH}"
 
-# Install goenv and all Go versions in one layer, then strip build artifacts,
-# test files, and src trees (not needed at runtime in a devcontainer for
-# running Go — only needed if you're building Go itself).
-RUN git clone --depth=1 https://github.com/go-nv/goenv.git ${GOENV_ROOT} \
-    && bash -c " \
-        eval \"\$(goenv init -)\" \
-        && for v in ${GO_VERSIONS}; do goenv install \$v; done \
-        && goenv global ${GO_DEFAULT} \
-    " \
-    && find ${GOENV_ROOT}/versions -type d -name 'test' -exec rm -rf {} + 2>/dev/null || true \
-    && find ${GOENV_ROOT}/versions -type d -name 'testdata' -exec rm -rf {} + 2>/dev/null || true \
-    && find ${GOENV_ROOT}/versions -mindepth 3 -maxdepth 3 -name 'src' -type d -exec rm -rf {} + 2>/dev/null || true \
-    && find ${GOENV_ROOT}/versions -type d -name 'pkg' -exec rm -rf {} + 2>/dev/null || true \
-    && find ${GOENV_ROOT}/versions -mindepth 3 -maxdepth 3 -name 'doc' -type d -exec rm -rf {} + 2>/dev/null || true \
-    && rm -rf ${GOENV_ROOT}/.git \
+# Install goenv and all Go versions in one layer. goenv 3 is a single binary from
+# its releases; the repo's master branch is the old bash version, don't clone it.
+#
+# IMPORTANT: `default-tools disable` must come before `goenv install`. By default,
+# every install also compiles gopls, golangci-lint, staticcheck and delve, and
+# keeps their sources and build caches, which adds about a gigabyte. The setting is
+# stored in ${GOENV_ROOT}, so it also applies to installs in the running container.
+#
+# Tests and docs are stripped. `src` and `pkg` have to stay: `go build` needs them,
+# as the smoke test checks. The size guard fails the build if anything unexpected
+# gets installed.
+RUN GOENV_ARCH=$(dpkg --print-architecture) \
+    && case "${GOENV_ARCH}" in \
+         amd64|arm64) ;; \
+         *) echo "Unsupported arch: ${GOENV_ARCH}" >&2; exit 1 ;; \
+       esac \
+    && GOENV_TAR="goenv_${GOENV_VERSION}_linux_${GOENV_ARCH}.tar.gz" \
+    && GOENV_URL="https://github.com/go-nv/goenv/releases/download/${GOENV_VERSION}" \
+    && curl ${CURL_OPTS} "${GOENV_URL}/${GOENV_TAR}" -o "/tmp/${GOENV_TAR}" \
+    && curl ${CURL_OPTS} "${GOENV_URL}/goenv_${GOENV_VERSION}_checksums.txt" -o /tmp/goenv_checksums.txt \
+    && (cd /tmp && grep " ${GOENV_TAR}\$" goenv_checksums.txt | sha256sum -c -) \
+    && mkdir -p ${GOENV_ROOT}/bin \
+    && tar -xzf "/tmp/${GOENV_TAR}" -C ${GOENV_ROOT}/bin goenv \
+    && rm "/tmp/${GOENV_TAR}" /tmp/goenv_checksums.txt \
+    && goenv tools default-tools disable \
+    && for v in ${GO_VERSIONS}; do goenv install --quiet "$v" || exit 1; done \
+    && goenv use ${GO_DEFAULT} --global \
+    && find ${GOENV_ROOT}/versions -type d -name 'testdata' -prune -exec rm -rf {} + \
+    && find ${GOENV_ROOT}/versions -mindepth 2 -maxdepth 2 -type d \
+         \( -name 'test' -o -name 'doc' -o -name 'api' \) -exec rm -rf {} + \
+    && echo 'package main; import "fmt"; func main() { fmt.Println("go build OK") }' > /tmp/smoke.go \
+    && GOCACHE=/tmp/gocache GOTOOLCHAIN=local \
+       ${GOENV_ROOT}/versions/${GO_DEFAULT}/bin/go build -o /tmp/smoke /tmp/smoke.go \
+    && /tmp/smoke \
+    && rm -rf /tmp/smoke /tmp/smoke.go /tmp/gocache \
+    && goenv --version \
+    && GOENV_MB=$(du -sm ${GOENV_ROOT} | cut -f1) \
+    && GOENV_MAX_MB=$((50 + 300 * $(echo ${GO_VERSIONS} | wc -w))) \
+    && echo "goenv + Go: ${GOENV_MB} MB (limit ${GOENV_MAX_MB} MB)" \
+    && [ "${GOENV_MB}" -le "${GOENV_MAX_MB}" ] \
     # The layer above runs as root (USER context inherited from the GCP section),
     # so everything under ~/.goenv — including shims/ — ends up root-owned and
     # `goenv rehash` fails for the container user. Hand it back in the same layer
     # to avoid a separate chown-only layer that duplicates the entire Go tree.
     && chown -R ${USERNAME}:${USERNAME} ${GOENV_ROOT}
+
+# =============================================================================
+# Rust — rustup + wasm-pack only; the toolchain is NOT in the image
+#
+# A toolchain with the wasm32 target is ~850 MB, so it lives in the rust-cache
+# named volume (see compose), next to downloaded crates and build output. Run
+# `rust-setup` once in the container to install it, and again to update it
+# (scripts/shell/common.sh).
+#
+# rustup is one binary that acts as cargo, rustc, etc. depending on the name it
+# is called by. Linked into /usr/local/bin so that the tools are on PATH in any
+# kind of shell. rustup-init is that same binary.
+#
+# CARGO_TARGET_DIR keeps build output out of /workspace, which is shared with
+# the macOS host: cargo doesn't notice when the other OS has replaced a binary
+# in ./target, and tries to run it. All projects share the one directory.
+#
+# Linking needs a C compiler, which earlier layers bring in — checked here so
+# that the build fails if that ever changes.
+# =============================================================================
+ENV RUSTUP_HOME=${USER_HOME}/.cache/rust/rustup
+ENV CARGO_HOME=${USER_HOME}/.cache/rust/cargo
+ENV CARGO_TARGET_DIR=${USER_HOME}/.cache/rust/target
+ENV WASM_PACK_CACHE=${USER_HOME}/.cache/rust/wasm-pack
+
+USER root
+RUN RUST_ARCH=$(dpkg --print-architecture) \
+    && case "${RUST_ARCH}" in \
+         amd64) RUST_ARCH="x86_64" ;; \
+         arm64) RUST_ARCH="aarch64" ;; \
+         *) echo "Unsupported arch: ${RUST_ARCH}" >&2; exit 1 ;; \
+       esac \
+    && RUSTUP_URL="https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${RUST_ARCH}-unknown-linux-gnu/rustup-init" \
+    && curl ${CURL_OPTS} "${RUSTUP_URL}" -o /tmp/rustup-init \
+    && curl ${CURL_OPTS} "${RUSTUP_URL}.sha256" -o /tmp/rustup-init.sha256 \
+    && echo "$(cut -d' ' -f1 /tmp/rustup-init.sha256)  /tmp/rustup-init" | sha256sum -c - \
+    && install -m 0755 /tmp/rustup-init /usr/local/bin/rustup \
+    && for tool in cargo cargo-clippy cargo-fmt clippy-driver rust-analyzer rust-gdb rust-lldb rustc rustdoc rustfmt; do \
+           ln -s rustup "/usr/local/bin/${tool}"; \
+       done \
+    && WASM_PACK="wasm-pack-v${WASM_PACK_VERSION}-${RUST_ARCH}-unknown-linux-musl" \
+    && curl ${CURL_OPTS} \
+       "https://github.com/rustwasm/wasm-pack/releases/download/v${WASM_PACK_VERSION}/${WASM_PACK}.tar.gz" \
+       -o /tmp/wasm-pack.tar.gz \
+    && tar -xzf /tmp/wasm-pack.tar.gz -C /tmp "${WASM_PACK}/wasm-pack" \
+    && install -m 0755 "/tmp/${WASM_PACK}/wasm-pack" /usr/local/bin/wasm-pack \
+    && RUSTUP_HOME=/tmp/rustup-home rustup --version \
+    && wasm-pack --version \
+    && command -v cc \
+    && rm -rf /tmp/rustup-init* /tmp/rustup-home "/tmp/${WASM_PACK}" /tmp/wasm-pack.tar.gz
 
 # =============================================================================
 # GCM — system config as root
@@ -320,6 +400,10 @@ RUN mkdir -p ${USER_HOME}/.cache \
     && chown ${USERNAME}:${USERNAME} ${USER_HOME}/.cache \
     && mkdir -p ${USER_HOME}/.cache/ms-playwright \
     && chown -R ${USERNAME}:${USERNAME} ${USER_HOME}/.cache/ms-playwright
+
+# Same for the rust-cache named volume.
+RUN mkdir -p ${USER_HOME}/.cache/rust \
+    && chown -R ${USERNAME}:${USERNAME} ${USER_HOME}/.cache/rust
 
 # Pre-create ~/.copilot with correct ownership for the same reason (the
 # copilot-state named volume mounts here — see compose). The CLI itself is
